@@ -239,6 +239,7 @@ internal class JournalStore(context: Context, name: String = "ringcoach.db") :
     @Synchronized
     fun saveSettings(settings: CoachingSettings): CoachingSettings {
         val clean = settings.trimmed()
+        SavedTrainingPlan.parse(clean.routine)
         StandingBreakfast.parse(clean.instructions)
         require(clean.instructions.isNotBlank()) { "Coaching instructions are empty" }
         writableDatabase.execSQL("""
@@ -544,11 +545,13 @@ internal class JournalStore(context: Context, name: String = "ringcoach.db") :
                 }
             }
             val dailyNutrition = nutritionDays(date, nutrition, includeStandingBreakfast)
+            val settings = readSettings(defaultInstructions)
+            val plan = SavedTrainingPlan.parse(settings.routine)?.takeIf { it.effectiveDate <= date }
             val context = CoachingContext(
-                date, readSettings(defaultInstructions),
+                date, settings,
                 readJournals("date BETWEEN ? AND ?", arrayOf(date.minusDays(6).toString(), date.toString())),
                 nutrition.filter { ref -> dailyNutrition.none { it.date == ref.date && it.status != "reference" } },
-                exercises, latestWorkoutRecords(date), workoutStatuses(date.minusDays(6), date), dailyNutrition,
+                plan?.exercises ?: exercises, latestWorkoutRecords(date), workoutStatuses(date.minusDays(6), date), dailyNutrition,
             )
             db.setTransactionSuccessful()
             return context

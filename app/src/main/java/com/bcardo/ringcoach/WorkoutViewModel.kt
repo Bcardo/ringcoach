@@ -20,6 +20,8 @@ internal class WorkoutViewModel(application: Application) : AndroidViewModel(app
 
     var baselines by mutableStateOf(emptyList<ExerciseBaseline>())
         private set
+    var planSummary by mutableStateOf("")
+        private set
     var records by mutableStateOf(emptyList<WorkoutRecord>())
         private set
     var histories by mutableStateOf(emptyMap<String, ExerciseHistory>())
@@ -77,6 +79,7 @@ internal class WorkoutViewModel(application: Application) : AndroidViewModel(app
                     }
                     val context = result.first
                     baselines = context.exercises
+                    planSummary = SavedTrainingPlan.parse(context.settings.routine)?.takeIf { it.effectiveDate <= date }?.summary.orEmpty()
                     records = context.workoutRecords
                     followups = result.second
                     historyEpoch++

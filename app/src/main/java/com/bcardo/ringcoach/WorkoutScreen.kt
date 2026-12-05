@@ -38,6 +38,7 @@ internal fun WorkoutScreen(workouts: WorkoutViewModel, today: LocalDate, readOnl
         }
     }
     } else if (workouts.notice != null) Text("暂时无法读取训练记录，请稍后重试。")
+    if (workouts.planSummary.isNotBlank()) Text(workouts.planSummary)
     val actuals = workouts.records.groupBy { it.observation.exercise }
     val baselineByExercise = workouts.baselines.associateBy { it.exercise }
     val names = (workouts.baselines.map { it.exercise } + actuals.keys).distinct()
@@ -70,11 +71,11 @@ internal fun WorkoutScreen(workouts: WorkoutViewModel, today: LocalDate, readOnl
                             style = MaterialTheme.typography.labelMedium)
                         for (record in latest) Text(record.observation.performance)
                         baseline?.let {
-                            Text("已保存参考 · ${it.snapshotDate}", style = MaterialTheme.typography.labelMedium)
+                            Text(if (it.recordKind == "planned_prescription") "当前计划 · ${it.snapshotDate}" else "已保存参考 · ${it.snapshotDate}", style = MaterialTheme.typography.labelMedium)
                             Text(it.referenceNotes.replace("**", ""))
                         }
                     } else if (baseline != null) {
-                        Text(stringResource(R.string.workout_reference_date, baseline.snapshotDate.toString()),
+                        Text(if (baseline.recordKind == "planned_prescription") "当前计划 · ${baseline.snapshotDate}" else stringResource(R.string.workout_reference_date, baseline.snapshotDate.toString()),
                             style = MaterialTheme.typography.labelMedium)
                         Text(baseline.referenceNotes.replace("**", ""))
                     }
