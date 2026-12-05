@@ -21,6 +21,7 @@ internal object SettingsTransfer {
         val expected = if (version == 2) fields + setOf("snapshot_date", "nutrition_history", "exercise_baselines") else fields
         require(json.keys().asSequence().toSet() == expected)
         val routine = text(json, "routine")
+        SavedTrainingPlan.parse(routine)
         val diet = text(json, "diet")
         val instructions = text(json, "instructions")
         require(instructions.isNotBlank())

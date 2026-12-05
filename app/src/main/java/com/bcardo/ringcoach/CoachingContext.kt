@@ -34,6 +34,7 @@ internal data class ExerciseBaseline(
     val referenceNotes: String,
     val snapshotDate: LocalDate,
     val exerciseNumber: Int = 1,
+    val recordKind: String = "baseline_reference",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("training_day", trainingDay)
@@ -41,7 +42,7 @@ internal data class ExerciseBaseline(
         .put("exercise", exercise)
         .put("reference_notes", referenceNotes)
         .put("snapshot_date", snapshotDate.toString())
-        .put("record_kind", "baseline_reference")
+        .put("record_kind", recordKind)
 }
 
 internal data class CoachingContext(
