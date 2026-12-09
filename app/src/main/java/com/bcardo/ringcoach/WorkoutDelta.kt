@@ -38,28 +38,47 @@ internal data class WorkoutDelta(val changes: List<WorkoutChange>, val unresolve
 
 /** Only new input is recognized. Previously accepted facts are referenced by ID, never regenerated. */
 internal object WorkoutDeltaExtractor {
-    const val VERSION = "workout-v4-numbered-reports"
+    const val VERSION = "workout-v5-source-quote-repair"
     fun request(turn: PendingWorkoutTurn, baselines: List<ExerciseBaseline>, instructions: String, feedback: JSONObject? = null): JSONObject {
         val properties = JSONObject()
         for (key in listOf("operation", "exercise", "performance", "evidence", "status"))
             properties.put(key, JSONObject().put("type", "string"))
+        // Repair selects a source line once; the app derives both verbatim fields from that line.
+        if (feedback != null) {
+            properties.remove("evidence"); properties.remove("performance")
+            properties.put("quote_id", JSONObject().put("type", "string").put("enum", JSONArray(quoteChoices(turn).keys.toList())))
+            properties.put("performance_source", JSONObject().put("type", "string")
+                .put("enum", JSONArray(listOf("new_quote", "target_fact", "target_clarification"))))
+        }
         properties.getJSONObject("operation").put("enum", JSONArray(listOf("add", "replace", "remove", "resolve", "dismiss")))
         properties.getJSONObject("status").put("enum", JSONArray(listOf("completed", "partial", "skipped")))
         properties.put("target_ids", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")))
         val change = JSONObject().put("type", "object").put("properties", properties)
-            .put("required", JSONArray(listOf("operation", "target_ids", "exercise", "performance", "evidence", "status"))).put("additionalProperties", false)
+            .put("required", JSONArray(properties.keys().asSequence().toList())).put("additionalProperties", false)
+        val unresolvedItem = JSONObject().put("type", "string")
+        if (feedback != null) unresolvedItem.put("enum", JSONArray(quoteChoices(turn).keys.toList()))
         val schema = JSONObject().put("type", "object").put("properties", JSONObject()
             .put("changes", JSONObject().put("type", "array").put("items", change))
-            .put("unresolved", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string"))))
+            .put("unresolved", JSONObject().put("type", "array").put("items", unresolvedItem)))
             .put("required", JSONArray(listOf("changes", "unresolved"))).put("additionalProperties", false)
         val data = JSONObject().put("date", turn.date.toString())
             .put("new_input", JSONObject().put("submission_id", turn.id).put("text", turn.input))
             .put("confirmed_workout_state", turn.previous.toJson())
             .put("known_exercises", JSONArray(baselines.map { JSONObject().put("training_day", it.trainingDay)
                 .put("exercise_number", it.exerciseNumber).put("exercise", it.exercise) }))
-        feedback?.let { data.put("validation_feedback", it) }
+        feedback?.let {
+            data.put("validation_feedback", it).put("source_quote_choices", JSONArray(quoteChoices(turn).map { (id, text) ->
+                JSONObject().put("id", id).put("text", text)
+            }))
+        }
+        val repairInstructions = "\nFor the corrective response only, the schema replaces evidence/performance with quote_id and performance_source. " +
+            "Select the matching actual report line from source_quote_choices by quote_id; the app copies it verbatim. " +
+            "Use new_quote for newly reported performance, including corrections. Use target_fact only for replace retaining the single target's exact performance; " +
+            "use target_clarification only for resolve retaining the single target's original report. " +
+            "unresolved contains quote IDs only. Do not select food, questions, future plans or unrelated report lines as completed training. " +
+            "All operation, exercise matching and target rules still apply; no new facts means empty arrays."
         return JSONObject().put("model", QWEN_MODEL).put("enable_thinking", false).put("max_tokens", 3000)
-            .put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", instructions))
+            .put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", instructions + if (feedback != null) repairInstructions else ""))
                 .put(JSONObject().put("role", "user").put("content", data.toString())))
             .put("response_format", JSONObject().put("type", "json_schema")
                 .put("json_schema", JSONObject().put("name", "workout_delta").put("strict", true).put("schema", schema)))
@@ -77,7 +96,7 @@ internal object WorkoutDeltaExtractor {
                 answer = try { QwenClient.responseText(response) }
                     catch (_: IllegalArgumentException) { throw WorkoutValidationException("response_envelope") }
                     catch (_: org.json.JSONException) { throw WorkoutValidationException("response_envelope") }
-                val state = apply(turn, decode(answer), baselines.map { it.exercise }.toSet())
+                val state = apply(turn, if (feedback == null) decode(answer) else decodeRepair(answer, turn), baselines.map { it.exercise }.toSet())
                 if (attempt > 0) onValidation(feedback!!.getString("code"), attempt + 1, "recovered")
                 return state
             } catch (e: WorkoutValidationException) {
@@ -101,6 +120,41 @@ internal object WorkoutDeltaExtractor {
             WorkoutChange(text("operation"), row.getJSONArray("target_ids").strings(), text("exercise"), text("performance"), text("evidence"), text("status"))
         }
         WorkoutDelta(changes, json.getJSONArray("unresolved").strings())
+    } catch (_: org.json.JSONException) { throw WorkoutValidationException("json_shape") }
+
+    private fun quoteChoices(turn: PendingWorkoutTurn): Map<String, String> =
+        turn.input.lines().filter { it.isNotBlank() }.distinct().mapIndexed { index, line -> "q$index" to line }.toMap()
+
+    internal fun decodeRepair(raw: String, turn: PendingWorkoutTurn): WorkoutDelta = try {
+        val json = JSONObject(raw)
+        valid(json.keys().asSequence().toSet() == setOf("changes", "unresolved"), "json_shape")
+        val choices = quoteChoices(turn)
+        fun quote(id: String) = choices[id] ?: throw WorkoutValidationException("unknown_source_quote")
+        val changes = json.getJSONArray("changes").objects().map { row ->
+            valid(row.keys().asSequence().toSet() == setOf("operation", "target_ids", "exercise", "quote_id", "performance_source", "status"), "json_shape")
+            fun text(key: String): String {
+                val value = row.get(key); valid(value is String, "missing_$key"); return value as String
+            }
+            val evidence = quote(text("quote_id"))
+            val targets = row.getJSONArray("target_ids").strings()
+            val operation = text("operation")
+            val performance = when (text("performance_source")) {
+                "new_quote" -> evidence.replaceFirst(Regex("^\\s*\\d+(?:\\.\\s+|、\\s*)"), "").ifBlank { evidence }
+                "target_fact" -> {
+                    valid(operation == "replace" && targets.size == 1, "invalid_performance_source")
+                    turn.previous.records.singleOrNull { it.id == targets.single() }?.observation?.performance
+                        ?: throw WorkoutValidationException("unknown_fact_target")
+                }
+                "target_clarification" -> {
+                    valid(operation == "resolve" && targets.size == 1, "invalid_performance_source")
+                    turn.previous.unresolved.singleOrNull { it.id == targets.single() }?.evidence
+                        ?: throw WorkoutValidationException("unknown_clarification_target")
+                }
+                else -> throw WorkoutValidationException("invalid_performance_source")
+            }
+            WorkoutChange(operation, targets, text("exercise"), performance, evidence, text("status"))
+        }
+        WorkoutDelta(changes, json.getJSONArray("unresolved").strings().map(::quote))
     } catch (_: org.json.JSONException) { throw WorkoutValidationException("json_shape") }
 
     fun apply(turn: PendingWorkoutTurn, delta: WorkoutDelta, known: Set<String>): WorkoutDayState {
