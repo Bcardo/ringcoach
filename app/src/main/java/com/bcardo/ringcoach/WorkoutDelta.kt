@@ -31,14 +31,14 @@ internal data class WorkoutDayState(val records: List<ConfirmedWorkout> = emptyL
     }
 }
 internal data class PendingWorkoutTurn(val id: String, val date: LocalDate, val rowId: Long, val input: String,
-    val previousId: String?, val previous: WorkoutDayState, val status: String)
+    val previousId: String?, val previous: WorkoutDayState, val status: String, val declaredDay: Int? = null)
 internal data class WorkoutChange(val operation: String, val targets: List<String>, val exercise: String,
     val performance: String, val evidence: String, val status: String)
 internal data class WorkoutDelta(val changes: List<WorkoutChange>, val unresolved: List<String>)
 
 /** Only new input is recognized. Previously accepted facts are referenced by ID, never regenerated. */
 internal object WorkoutDeltaExtractor {
-    const val VERSION = "workout-v5-source-quote-repair"
+    const val VERSION = "workout-v6-dated-day-context"
     fun request(turn: PendingWorkoutTurn, baselines: List<ExerciseBaseline>, instructions: String, feedback: JSONObject? = null): JSONObject {
         val properties = JSONObject()
         for (key in listOf("operation", "exercise", "performance", "evidence", "status"))
@@ -62,6 +62,7 @@ internal object WorkoutDeltaExtractor {
             .put("unresolved", JSONObject().put("type", "array").put("items", unresolvedItem)))
             .put("required", JSONArray(listOf("changes", "unresolved"))).put("additionalProperties", false)
         val data = JSONObject().put("date", turn.date.toString())
+            .put("declared_training_day", WorkoutDayContext.selected(turn) ?: JSONObject.NULL)
             .put("new_input", JSONObject().put("submission_id", turn.id).put("text", turn.input))
             .put("confirmed_workout_state", turn.previous.toJson())
             .put("known_exercises", JSONArray(baselines.map { JSONObject().put("training_day", it.trainingDay)
@@ -96,7 +97,9 @@ internal object WorkoutDeltaExtractor {
                 answer = try { QwenClient.responseText(response) }
                     catch (_: IllegalArgumentException) { throw WorkoutValidationException("response_envelope") }
                     catch (_: org.json.JSONException) { throw WorkoutValidationException("response_envelope") }
-                val state = apply(turn, if (feedback == null) decode(answer) else decodeRepair(answer, turn), baselines.map { it.exercise }.toSet())
+                val delta = if (feedback == null) decode(answer) else decodeRepair(answer, turn)
+                WorkoutDayContext.validate(turn, delta, baselines)
+                val state = apply(turn, delta, baselines.map { it.exercise }.toSet())
                 if (attempt > 0) onValidation(feedback!!.getString("code"), attempt + 1, "recovered")
                 return state
             } catch (e: WorkoutValidationException) {

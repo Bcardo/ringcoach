@@ -83,4 +83,23 @@ class FoodTotalsRecoveryTest {
         assertEquals(oldState.foodItems, result.foodItems)
         assertEquals(oldState.supplements, result.supplements)
     }
+
+    @Test fun quantifiedCommonFoodCannotBeAcceptedWithEveryNutrientBlank() {
+        val source = "午餐生米40g，带子70g，红虾4只"
+        val pending = PendingNutrition(date, "next", "", source, true,
+            NutritionTurn("next", source, emptyList(), 1, null, null, "pending"))
+        val unknown = FoodFact("next:1", "生米40g，带子70g，红虾4只", listOf("next"),
+            MealEstimate("午餐", MEAL_FIELDS.associateWith { null }, emptyList(), listOf("不知道品牌")))
+        val blank = NutritionExtraction(NUTRITION_FIELDS.associateWith { NutritionValue(null, "missing", "") },
+            "partial_day", "", emptyList(), foodItems = listOf(unknown))
+        var calls = 0
+        val repaired = unknown.copy(estimate = unknown.estimate.copy(values = MEAL_FIELDS.associateWith { 12.0 }, questions = emptyList()))
+        val result = NutritionExtractor.extract(pending, "Extract", emptyList(), "synthetic-key") { _, _ ->
+            calls++; wire(if (calls == 1) blank else blank.copy(foodItems = listOf(repaired)))
+        }
+        assertEquals(2, calls)
+        assertEquals(12.0, result.values.getValue("intake_kcal").value!!, 0.0)
+        try { DailyFoodState.calculated(pending, blank); fail("Blank common-food refusal accepted") }
+        catch (e: NutritionValidationException) { assertEquals("quantified_food_unestimated", e.code) }
+    }
 }

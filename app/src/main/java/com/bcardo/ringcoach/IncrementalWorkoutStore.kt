@@ -54,8 +54,19 @@ internal class IncrementalWorkoutStore(private val db: SQLiteDatabase) {
     fun next(): PendingWorkoutTurn? = db.rawQuery("""SELECT p.id,p.date,p.rowid,p.text,t.status,
         d.submission_id,d.result_json FROM workout_turns t JOIN progress_submissions p ON p.id=t.submission_id
         JOIN daily_workout_state d ON d.date=t.date WHERE t.status IN ('pending','failed') ORDER BY p.rowid LIMIT 1""", null).use { row ->
-        if (!row.moveToFirst()) null else PendingWorkoutTurn(row.getString(0), LocalDate.parse(row.getString(1)), row.getLong(2),
-            row.getString(3), if (row.isNull(5)) null else row.getString(5), WorkoutDayState.decode(JSONObject(row.getString(6))), row.getString(4))
+        if (!row.moveToFirst()) null else {
+            val selectedDay = db.rawQuery("SELECT text FROM progress_submissions WHERE date=? AND rowid<? ORDER BY rowid DESC",
+                arrayOf(row.getString(1), row.getLong(2).toString())).use { history ->
+                var declared: Int? = null
+                while (history.moveToNext()) {
+                    val candidates = WorkoutDayContext.declarations(history.getString(0))
+                    if (candidates.isNotEmpty()) { declared = candidates.singleOrNull(); break }
+                }
+                declared
+            }
+            PendingWorkoutTurn(row.getString(0), LocalDate.parse(row.getString(1)), row.getLong(2),
+                row.getString(3), if (row.isNull(5)) null else row.getString(5), WorkoutDayState.decode(JSONObject(row.getString(6))), row.getString(4), selectedDay)
+        }
     }
 
     fun apply(turn: PendingWorkoutTurn, result: WorkoutDayState): Boolean {

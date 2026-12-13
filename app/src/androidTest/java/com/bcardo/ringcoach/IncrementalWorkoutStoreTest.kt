@@ -15,6 +15,18 @@ class IncrementalWorkoutStoreTest {
     private val date = LocalDate.of(2026, 10, 2)
     private val source = "Bench: 20 lb x 8."
     private val record = WorkoutObservation("Bench", "20 lb x 8", source, "completed")
+    @Test fun sameDateDayDeclarationSurvivesSeparateInputAndRestartWithoutLeakingAcrossDates() = isolated { store ->
+        store.appendProgress("declaration", date, "今天day2，过一会儿发具体运动内容", emptyList(), true)
+        val turns = IncrementalWorkoutStore(store.writableDatabase)
+        turns.next()!!.let { turns.apply(it, it.previous) }
+        store.appendProgress("report", date, "1. 80x8x3", emptyList(), true)
+        JournalStore(context, store.databaseName).use { reopened ->
+            assertEquals(2, IncrementalWorkoutStore(reopened.writableDatabase).next()!!.declaredDay)
+        }
+        turns.next()!!.let { turns.apply(it, it.previous) }
+        store.appendProgress("tomorrow", date.plusDays(1), "1. 90x8x3", emptyList(), true)
+        assertNull(turns.next()!!.declaredDay)
+    }
     private fun isolated(block: (JournalStore) -> Unit) {
         val name = "workout-turns-${UUID.randomUUID()}.db"
         try { JournalStore(context, name).use(block) } finally { context.deleteDatabase(name) }

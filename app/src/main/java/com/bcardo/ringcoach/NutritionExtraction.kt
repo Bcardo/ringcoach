@@ -78,7 +78,7 @@ internal data class NutritionDay(
 }
 
 internal object NutritionExtractor {
-    const val VERSION = "nutrition-v2-portion-corrections"
+    const val VERSION = "nutrition-v3-quantified-food-estimates"
     fun extract(job: PendingNutrition, instructions: String, photos: List<Pair<String, ByteArray>>, key: String,
         post: (JSONObject, String) -> String = QwenClient::post): NutritionExtraction {
         val request = request(job, instructions, photos)

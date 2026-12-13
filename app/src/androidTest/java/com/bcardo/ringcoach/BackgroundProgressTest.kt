@@ -248,7 +248,8 @@ class BackgroundProgressTest {
         assertEquals(2, workouts)
         assertFalse(processor(name) { _, _ -> error("Blocked validation retried without authorization") }.run())
         JournalStore(context, name).use { store ->
-            assertEquals("workout_clarification_not_in_new_input", ProgressWorkStore(store.readableDatabase).state().getString("error_code"))
+            // The bounded corrective response uses source quote IDs; a paraphrase is an unknown ID.
+            assertEquals("workout_unknown_source_quote", ProgressWorkStore(store.readableDatabase).state().getString("error_code"))
             assertNotNull(store.nextPendingCoaching()); assertNull(store.latestCoachCard())
         }
     } }
