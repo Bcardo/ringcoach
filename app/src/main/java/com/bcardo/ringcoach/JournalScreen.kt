@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -22,6 +23,7 @@ internal fun JournalApp(
     var tab by rememberSaveable { mutableStateOf("home") }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var diagnostics by rememberSaveable { mutableStateOf(false) }
+    val pageStates = rememberSaveableStateHolder()
     var lastToday by rememberSaveable { mutableStateOf(today.toString()) }
     var archiveDate by rememberSaveable { mutableStateOf<String?>(null) }
     var journalDateInput by rememberSaveable { mutableStateOf(journal.draft.date.toString()) }
@@ -66,75 +68,79 @@ internal fun JournalApp(
                 }
             }
         }) { padding ->
-            val scroll = key(destination, settingsOpen, diagnostics) { rememberScrollState() }
-            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(scroll).padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(if (settingsOpen) { if (diagnostics) "健康连接与诊断" else "设置" }
-                        else when (destination) { "training" -> "训练"; "journal" -> "日志"; "journal_archive" -> "以往记录"; "recovery" -> "恢复详情"; else -> "今日" },
-                        style = MaterialTheme.typography.headlineLarge)
-                    TextButton(onClick = { if (settingsOpen) { if (diagnostics) diagnostics = false else settingsOpen = false }
-                        else settingsOpen = true }) { Text(if (settingsOpen) "返回" else "设置") }
-                }
-                if (settingsOpen) {
-                    if (diagnostics) probeContent() else {
-                        SettingsEditor(settings, coach, today)
-                        TextButton(onClick = { diagnostics = true }) { Text("Health Connect · 连接与诊断") }
+            // Keep scroll and expanded plan rows when a page leaves the composition.
+            val pageKey = if (settingsOpen) { if (diagnostics) "diagnostics" else "settings" } else destination
+            pageStates.SaveableStateProvider(pageKey) {
+                val scroll = rememberScrollState()
+                Column(Modifier.fillMaxSize().padding(padding).verticalScroll(scroll).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (settingsOpen) { if (diagnostics) "健康连接与诊断" else "设置" }
+                            else when (destination) { "training" -> "训练"; "journal" -> "日志"; "journal_archive" -> "以往记录"; "recovery" -> "恢复详情"; else -> "今日" },
+                            style = MaterialTheme.typography.headlineLarge)
+                        TextButton(onClick = { if (settingsOpen) { if (diagnostics) diagnostics = false else settingsOpen = false }
+                            else settingsOpen = true }) { Text(if (settingsOpen) "返回" else "设置") }
                     }
-                } else when (destination) {
-                    "home" -> {
-                        Text(today.toString())
-                        val feedback = coach.dailyCoaching?.takeIf { it.date == today }
-                        val card = feedback?.card
-                        ProgressStatus(coach, today) { coach.retryProgress(probe) }
-                        DailyDecisionPanel(today, feedback) { tab = "training" }
-                        DailyNightPanel(today, coach.foreground)
-                        TextButton(onClick = { tab = "recovery" }) { Text("查看恢复趋势") }
-                        DailyIntakeCard(nutrition.days.firstOrNull { it.date == today }, nutrition.syncing,
-                            card)
-                    }
-                    "training" -> {
-                        val card = coach.dailyCoaching?.takeIf { it.date == today }?.card
-                        Text(today.toString())
-                        Text("今日训练建议", style = MaterialTheme.typography.titleLarge)
-                        if (card != null) {
-                            Text("更新于 ${coachCardTimestamp(card.createdAt)}", style = MaterialTheme.typography.bodySmall)
-                            card.advice.training.forEach { Text("• $it") }
-                        } else Text("今日暂无训练建议。可在日志中向教练提问。")
-                        ProgressStatus(coach, today) { coach.retryProgress(probe) }
-                        HorizontalDivider()
-                        Text("训练计划与最新进度", style = MaterialTheme.typography.titleLarge)
-                        WorkoutScreen(workouts, today, readOnly = true)
-                    }
-                    "journal" -> {
-                        TextButton(onClick = { archiveDate = null; tab = "journal_archive" }) { Text("查看以往日志与建议") }
-                        JournalLoadState(journal)
-                        ProgressComposer(journal, photos, enabled, today, journalDateInput, { journalDateInput = it }) {
-                            photos.submitProgress(journal.submissionId, journal.draft, { entry ->
-                                journal.acceptSaved(entry); coach.queueProgress(); coach.refreshNightly(); coach.captureProgressHealth(probe, entry.draft.date)
-                                if (entry.draft.date == today) tab = "home"
-                            }) {
-                                workouts.sync(today); nutrition.sync(today)
+                    if (settingsOpen) {
+                        if (diagnostics) probeContent() else {
+                            SettingsEditor(settings, coach, today)
+                            TextButton(onClick = { diagnostics = true }) { Text("Health Connect · 连接与诊断") }
+                        }
+                    } else when (destination) {
+                        "home" -> {
+                            Text(today.toString())
+                            val feedback = coach.dailyCoaching?.takeIf { it.date == today }
+                            val card = feedback?.card
+                            ProgressStatus(coach, today) { coach.retryProgress(probe) }
+                            DailyDecisionPanel(today, feedback) { tab = "training" }
+                            DailyNightPanel(today, coach.foreground)
+                            TextButton(onClick = { tab = "recovery" }) { Text("查看恢复趋势") }
+                            DailyIntakeCard(nutrition.days.firstOrNull { it.date == today }, nutrition.syncing,
+                                card)
+                        }
+                        "training" -> {
+                            val card = coach.dailyCoaching?.takeIf { it.date == today }?.card
+                            Text(today.toString())
+                            Text("今日训练建议", style = MaterialTheme.typography.titleLarge)
+                            if (card != null) {
+                                Text("更新于 ${coachCardTimestamp(card.createdAt)}", style = MaterialTheme.typography.bodySmall)
+                                card.advice.training.forEach { Text("• $it") }
+                            } else Text("今日暂无训练建议。可在日志中向教练提问。")
+                            ProgressStatus(coach, today) { coach.retryProgress(probe) }
+                            HorizontalDivider()
+                            Text("训练计划与最新进度", style = MaterialTheme.typography.titleLarge)
+                            WorkoutScreen(workouts, today, readOnly = true)
+                        }
+                        "journal" -> {
+                            TextButton(onClick = { archiveDate = null; tab = "journal_archive" }) { Text("查看以往日志与建议") }
+                            JournalLoadState(journal)
+                            ProgressComposer(journal, photos, enabled, today, journalDateInput, { journalDateInput = it }) {
+                                photos.submitProgress(journal.submissionId, journal.draft, { entry ->
+                                    journal.acceptSaved(entry); coach.queueProgress(); coach.refreshNightly(); coach.captureProgressHealth(probe, entry.draft.date)
+                                    if (entry.draft.date == today) tab = "home"
+                                }) {
+                                    workouts.sync(today); nutrition.sync(today)
+                                }
+                            }
+                            ProgressStatus(coach, today) { coach.retryProgress(probe) }
+                            if (coach.dailyCoaching?.takeIf { it.date == today }?.card != null) {
+                                OutlinedButton(onClick = { tab = "home" }) { Text("查看今日建议") }
                             }
                         }
-                        ProgressStatus(coach, today) { coach.retryProgress(probe) }
-                        if (coach.dailyCoaching?.takeIf { it.date == today }?.card != null) {
-                            OutlinedButton(onClick = { tab = "home" }) { Text("查看今日建议") }
+                        "journal_archive" -> {
+                            TextButton(onClick = { coachHistory.closeDetail(); tab = "journal" }) { Text("返回日志") }
+                            ProgressHistory(journal, nutrition, coachHistory, archiveDate?.let(LocalDate::parse)) { date ->
+                                archiveDate = date.toString(); coachHistory.selectRecoveryDate(date)
+                            }
                         }
-                    }
-                    "journal_archive" -> {
-                        TextButton(onClick = { coachHistory.closeDetail(); tab = "journal" }) { Text("返回日志") }
-                        ProgressHistory(journal, nutrition, coachHistory, archiveDate?.let(LocalDate::parse)) { date ->
-                            archiveDate = date.toString(); coachHistory.selectRecoveryDate(date)
+                        "recovery" -> {
+                            TextButton(onClick = { tab = "home" }) { Text("返回今日") }
+                            RecoveryHistoryPanel(coachHistory, today)
+                            TextButton(onClick = {
+                                val date = coachHistory.recoveryDate ?: today
+                                archiveDate = date.toString(); coachHistory.selectRecoveryDate(date); tab = "journal_archive"
+                            }) { Text("查看当天日志与建议") }
                         }
-                    }
-                    "recovery" -> {
-                        TextButton(onClick = { tab = "home" }) { Text("返回今日") }
-                        RecoveryHistoryPanel(coachHistory, today)
-                        TextButton(onClick = {
-                            val date = coachHistory.recoveryDate ?: today
-                            archiveDate = date.toString(); coachHistory.selectRecoveryDate(date); tab = "journal_archive"
-                        }) { Text("查看当天日志与建议") }
                     }
                 }
             }
