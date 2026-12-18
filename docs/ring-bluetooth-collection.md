@@ -14,6 +14,12 @@ Opt-in persists through normal process recreation, app update and reboot. Androi
 
 ## Local archive and coaching
 
+### Collection hours
+
+Collection uses a fixed 23:00–09:00 window in the phone's current timezone. Existing collection opt-in is preserved. Outside the selected hours, RingCoach closes its GATT connection and cancels reconnects; the foreground notification remains visible while the service checks the schedule at most once per minute. It reconnects to the existing bond during the next window, without pairing, unpairing or changing Bluetooth permissions. Samsung's companion remains independent. Keep the end time late enough to cover normal morning sync; data transferred only after the window can be missed.
+
+The service checks local time at each boundary, reconnect and subscription operation, and responds to clock/timezone changes. Android sleep or process termination can delay switching, so this is not an exact wake-up guarantee. No exact-alarm permission, battery exemption or wake lock is added. Fresh-night reception and disappearance of intermittent pairing toasts still need ordinary-use acceptance; schedule tests do not prove that the underlying pairing problem is repaired.
+
 Decoded timestamped sleep sessions, windowed RMSSD/SDNN, minute heart-rate bins, respiration, movement, temperature and stress are retained in app-private `ring-bluetooth.db`, capped at 35 days and 200,000 points. Repeated records replace the same source/metric/time interval. A hash of the bonded device identifier is used only for local source separation and is omitted from coaching requests. This collector does not retain raw notifications, raw sleep R-R arrays or encoded optical payloads in its production archive.
 
 Each session is associated with the wake date from its end timestamp in the request timezone. Coaching includes at most seven wake dates of per-session statistics, sample/rejection counts, coverage minutes, reception times, source and validation labels. It does not send raw sample arrays or identifiers. Overlapping sessions remain separate, and multiple sources must not be added together. The request manifest identifies target-date session and HRV-window counts.

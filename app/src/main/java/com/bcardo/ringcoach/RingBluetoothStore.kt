@@ -25,12 +25,17 @@ internal class RingBluetoothStore(context: Context, name: String = DATABASE) :
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error("Unsupported Ring archive version")
     fun enabled(): Boolean = read("enabled") == "true"
     fun setEnabled(enabled: Boolean) = write("enabled", enabled.toString())
+    fun schedule(): RingCollectionSchedule = RingCollectionSchedule()
     private fun read(key: String): String? = readableDatabase.rawQuery("SELECT value FROM settings WHERE key=?", arrayOf(key)).use {
         if (it.moveToFirst()) it.getString(0) else null
     }
     private fun write(key: String, value: String) { writableDatabase.execSQL("INSERT OR REPLACE INTO settings VALUES (?,?)", arrayOf(key, value)) }
     fun status(value: JSONObject) = write("status", value.toString())
-    fun status(): JSONObject = JSONObject(read("status") ?: "{}").put("enabled", enabled())
+    fun status(): JSONObject = JSONObject(read("status") ?: "{}").put("enabled", enabled()).apply {
+        val schedule = schedule()
+        put("night_only", schedule.nightOnly).put("start_minute", schedule.startMinute).put("end_minute", schedule.endMinute)
+        put("within_collection_hours", schedule.allows())
+    }
 
     /** Returns only new eligible wake dates, never queues historical backfill or repeated transfers. */
     fun ingest(transfer: RingTransfer, source: String, at: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(), origin: String = "live_bluetooth"): Set<LocalDate> {

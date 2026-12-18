@@ -36,15 +36,17 @@ internal fun RingBluetoothPanel(date: LocalDate, setup: Boolean) {
         if (RingBluetoothService.permitted(context) && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
             RingBluetoothStore(context).use { store -> store.setEnabled(true) }
             RingBluetoothService.resume(context)
-            notice = "已开启持续采集和自动晨间教练。请保持戒指配对、手机蓝牙开启并放在附近。"
+            notice = "已开启 23:00–次日 09:00 睡眠采集和自动晨间教练。请保持戒指配对、手机蓝牙开启并放在附近。"
         } else notice = "需要附近设备和通知权限才能开启可见的睡眠采集。"
         refresh++
     }
     val collection = snapshot.optJSONObject("collection") ?: JSONObject()
     val enabled = collection.optBoolean("enabled")
+    val schedule = RingCollectionSchedule()
     val fresh = runCatching { Instant.parse(collection.getString("heartbeat_at")) >= Instant.now().minusSeconds(180) }.getOrDefault(false)
     val state = when {
         !enabled -> "未开启"
+        !schedule.allows() -> "时段外暂停连接"
         !fresh -> "等待确认连接；请打开应用检查"
         collection.optBoolean("subscribed") && collection.optBoolean("connected") -> "已连接，正在监听"
         else -> "正在等待戒指重连"
@@ -68,8 +70,7 @@ internal fun RingBluetoothPanel(date: LocalDate, setup: Boolean) {
         }
         adviceText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         if (setup) {
-            Text("开启后使用常驻通知持续接收已配对 Galaxy Ring 的数据，并在新睡眠传输后自动生成一次晨间建议。只将带来源、日期和覆盖说明的统计汇总发送给已配置的模型；原始采样保存在本机，保留 35 天。无需夜间操作三星健康页面。", style = MaterialTheme.typography.bodySmall)
-            Text("目前需要保留三星官方伴侣并在醒来后正常同步。蓝牙窗口 HRV 与三星每日睡眠 HRV 分开使用；原始 R-R 和血氧尚不用于训练决策。系统终止、手机重启或蓝牙断开可能造成缺口。", style = MaterialTheme.typography.bodySmall)
+            Text("连接时段：23:00–次日 09:00（手机当地时间）。时段外停止连接和重试，保留常驻通知待机。", style = MaterialTheme.typography.bodySmall)
             if (!enabled) OutlinedButton(onClick = {
                 permission.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS))
             }) { Text("开启戒指睡眠采集") }

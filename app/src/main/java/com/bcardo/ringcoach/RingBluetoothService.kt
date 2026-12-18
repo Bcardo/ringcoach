@@ -37,7 +37,11 @@ class RingBluetoothService : Service() {
         override fun run() {
             if (!active) return
             if (!permitted(this@RingBluetoothService) || !store.enabled()) { end("permission_or_opt_in_removed"); return }
-            save(); worker.postDelayed(this, 60000)
+            reconcileHours()
+            save()
+            val now = Instant.now()
+            val untilBoundary = java.time.Duration.between(now, store.schedule().nextBoundary(now)).toMillis()
+            worker.postDelayed(this, minOf(60000L, untilBoundary.coerceAtLeast(1L)))
         }
     }
 
@@ -65,12 +69,14 @@ class RingBluetoothService : Service() {
             active = true
             report = store.status().put("state", "starting").put("connected", false).put("subscribed", false)
                 .put("started_at", Instant.now().toString()).put("protocol_writes", "subscription_only")
-            worker.post(heartbeat); connect()
+            worker.post(heartbeat)
+            if (store.schedule().allows()) connect() else pauseOutsideHours()
         }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!promoted) return START_NOT_STICKY
         if (intent?.action == ACTION_STOP) worker.post { store.setEnabled(false); end("owner_stopped") }
+        else worker.post { if (active) reconcileHours() }
         return START_STICKY
     }
     private fun notification(text: String): Notification {
@@ -87,7 +93,25 @@ class RingBluetoothService : Service() {
     private fun state(value: String) {
         report.put("state", value); save()
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION,
-            notification(if (value == "subscribed") "Listening for Ring sleep data" else "Waiting to reconnect to Ring"))
+            notification(when (value) {
+                "subscribed" -> "Listening for Ring sleep data"
+                "scheduled_idle" -> "Paused outside collection hours (${store.schedule().label()})"
+                else -> "Waiting to reconnect to Ring"
+            }))
+    }
+    private fun pauseOutsideHours() {
+        worker.removeCallbacks(reconnect)
+        closeLink()
+        report.put("connected", false).put("subscribed", false).put("reason", "outside_collection_hours")
+        state("scheduled_idle")
+    }
+    private fun reconcileHours() {
+        if (!store.schedule().allows()) {
+            if (report.optString("state") != "scheduled_idle") pauseOutsideHours()
+        } else if (report.optString("state") == "scheduled_idle") {
+            attempt = 0
+            connect()
+        }
     }
     private fun closeLink() {
         generation++
@@ -103,6 +127,7 @@ class RingBluetoothService : Service() {
     }
     private fun fail(reason: String) {
         if (!active) return
+        if (!store.schedule().allows()) { pauseOutsideHours(); return }
         closeLink()
         report.put("connected", false).put("subscribed", false).put("reason", reason)
         state("reconnecting")
@@ -113,6 +138,7 @@ class RingBluetoothService : Service() {
     private fun connect() {
         if (!active) return
         if (!store.enabled() || !permitted(this)) { end("permission_or_opt_in_removed"); return }
+        if (!store.schedule().allows()) { pauseOutsideHours(); return }
         try {
             val adapter = getSystemService(BluetoothManager::class.java)?.adapter
             if (adapter == null || !adapter.isEnabled) { fail("bluetooth_off"); return }
@@ -137,6 +163,7 @@ class RingBluetoothService : Service() {
                 }
                 private fun subscribe(link: BluetoothGatt, descriptor: BluetoothGattDescriptor, retries: Int = 5) {
                     if (!active || current != generation || subscriptionComplete) return
+                    if (!store.schedule().allows()) { pauseOutsideHours(); return }
                     val result = link.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
                     report.put("subscription_request_status", result)
                     if (result == BluetoothStatusCodes.ERROR_GATT_WRITE_REQUEST_BUSY && retries > 0) {
@@ -154,6 +181,7 @@ class RingBluetoothService : Service() {
                 }
                 fun post(action: (BluetoothGatt) -> Unit) { worker.post {
                     if (!active || current != generation) return@post
+                    if (!store.schedule().allows()) { pauseOutsideHours(); return@post }
                     if (!permitted(this@RingBluetoothService)) { end("bluetooth_permission_removed"); return@post }
                     try { gatt?.let(action) } catch (_: SecurityException) { end("bluetooth_permission_removed") }
                     catch (_: Exception) { fail("gatt_operation_failed") }
@@ -245,7 +273,8 @@ class RingBluetoothService : Service() {
 
 class RingBluetoothBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
+        if (intent.action in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
+                Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED)) {
             RingBluetoothService.resume(context)
             RingMorningJob.schedule(context)
         }
