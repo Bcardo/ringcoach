@@ -71,7 +71,7 @@ internal object SupplementState {
             }
             if (old != event) {
                 require(event.evidence.isNotBlank() && turn.input.contains(event.evidence)) { "Supplement evidence must quote this submission" }
-                require(event.evidence.contains(event.name))
+                if (!event.evidence.contains(event.name)) throw NutritionValidationException("supplement_name_not_quoted")
                 event.amount?.takeIf { it != old?.amount }?.let { amount ->
                     require(quotedSupplementAmount(event.evidence, amount, event.unit)) {
                         "Supplement amount must match a quoted numeral and unit (Arabic or Chinese)"

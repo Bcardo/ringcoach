@@ -78,7 +78,7 @@ internal data class NutritionDay(
 }
 
 internal object NutritionExtractor {
-    const val VERSION = "nutrition-v4-common-food-energy-estimates"
+    const val VERSION = "nutrition-v5-explicit-food-coverage"
     fun extract(job: PendingNutrition, instructions: String, photos: List<Pair<String, ByteArray>>, key: String,
         post: (JSONObject, String) -> String = QwenClient::post): NutritionExtraction {
         val request = request(job, instructions, photos)
@@ -153,6 +153,7 @@ internal object NutritionExtractor {
         job.breakfastRule?.let { input.put("standing_breakfast_rule", it.toJson()) }
         job.turn?.let {
             input.put("new_input", JSONObject().put("submission_id", it.id).put("text", it.input).put("photo_ids", JSONArray(it.photoIds)))
+                .put("explicit_food_mentions", NutritionInputCoverage.toJson(it.input))
                 .put("previous_daily_state", it.previous?.toJson() ?: JSONObject.NULL)
                 .put("photo_matches_previous_submissions", JSONObject(it.photoMatches.mapValues { entry -> JSONArray(entry.value) }))
                 .put("update_mode", "incremental")

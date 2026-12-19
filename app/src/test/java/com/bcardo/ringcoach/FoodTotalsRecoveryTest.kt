@@ -8,7 +8,8 @@ import java.time.LocalDate
 
 class FoodTotalsRecoveryTest {
     private val date = LocalDate.of(2026, 11, 12)
-    private val text = "已吃测试加餐和蛋白粉30g"
+    private val text = "已吃测试加餐"
+    private val powderText = text + "和蛋白粉30g"
     private fun food(id: String, name: String, p: Double?, c: Double = 2.0, f: Double = 1.0, kcal: Double = 120.0) =
         FoodFact(id, "30g", listOf(id.substringBefore(':')), MealEstimate(name,
             mapOf("protein_grams" to p, "carbohydrate_grams" to c, "fat_grams" to f, "intake_kcal" to kcal), emptyList(),
@@ -17,10 +18,13 @@ class FoodTotalsRecoveryTest {
         if (it in MEAL_FIELDS) NutritionValue(amount, "estimated", text) else NutritionValue(null, "missing", "")
     }, "partial_day", "", emptyList(), foodItems = foods)
     private val previous = state(listOf(food("old:1", "测试午餐", 20.0, 30.0, 5.0, 245.0)), 20.0)
-    private fun job() = PendingNutrition(date, "next", "", text, true,
-        NutritionTurn("next", text, emptyList(), 2, "old", previous, "failed"))
+    private fun job(withPowder: Boolean = false): PendingNutrition {
+        val input = if (withPowder) powderText else text
+        return PendingNutrition(date, "next", "", input, true,
+            NutritionTurn("next", input, emptyList(), 2, "old", previous, "failed"))
+    }
     private fun protein(foodId: String?) = SupplementEvent("next:supplement:1", date, "蛋白粉", 30.0, "g", null,
-        "taken", text, listOf("next"), foodId)
+        "taken", powderText, listOf("next"), foodId)
     private fun wire(result: NutritionExtraction) = JSONObject().put("choices", JSONArray().put(JSONObject().put("finish_reason", "stop")
         .put("message", JSONObject().put("content", result.toJson().toString())))).toString()
 
@@ -42,7 +46,7 @@ class FoodTotalsRecoveryTest {
         val powder = food("next:powder", "蛋白粉", 24.0)
         val repaired = state(previous.foodItems + snack + powder).copy(supplements = listOf(protein(powder.id)))
         var calls = 0
-        val result = NutritionExtractor.extract(job(), "Extract", emptyList(), "synthetic-key") { _, _ ->
+        val result = NutritionExtractor.extract(job(withPowder = true), "Extract", emptyList(), "synthetic-key") { _, _ ->
             calls++; wire(if (calls == 1) wrong else repaired)
         }
         assertEquals(2, calls)
@@ -53,8 +57,23 @@ class FoodTotalsRecoveryTest {
 
     @Test fun missingCaloricSupplementFactCannotDisappearThroughArithmeticNormalization() {
         val incomplete = state(previous.foodItems).copy(supplements = listOf(protein(null)))
-        try { DailyFoodState.calculated(job(), incomplete); fail("Missing protein powder accepted") }
+        try { DailyFoodState.calculated(job(withPowder = true), incomplete); fail("Missing protein powder accepted") }
         catch (e: IllegalArgumentException) { assertTrue(e.message!!.contains("linked food")) }
+    }
+
+    @Test fun inferredSupplementNameGetsOneSourceQuotedRepair() {
+        val powder = food("next:powder", "蛋白粉", 24.0)
+        val correct = state(previous.foodItems + powder).copy(supplements = listOf(protein(powder.id)))
+        val wrong = correct.copy(supplements = listOf(protein(powder.id).copy(name = "乳清蛋白粉")))
+        var calls = 0
+        val result = NutritionExtractor.extract(job(withPowder = true), "Extract", emptyList(), "synthetic-key") { request, _ ->
+            calls++
+            if (calls == 2) assertTrue(request.toString().contains("supplement_name_not_quoted"))
+            wire(if (calls == 1) wrong else correct)
+        }
+        assertEquals(2, calls)
+        assertEquals("蛋白粉", result.supplements.single().name)
+        assertEquals(powder.id, result.supplements.single().foodId)
     }
 
     @Test fun unknownNutrientStaysUnknownWhileOtherKnownNutrientsStillSum() {
