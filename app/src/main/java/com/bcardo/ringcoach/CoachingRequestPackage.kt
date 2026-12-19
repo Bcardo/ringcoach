@@ -13,12 +13,15 @@ internal object CoachingRequestPackager {
     fun prepare(original: JSONObject, systemPrompt: String, budget: Int = COACH_REQUEST_BUDGET, onSize: (CoachingRequestSize) -> Unit = {}): CoachingRequestPackage {
         require(budget > 0)
         val target = minOf(budget, 112 * 1024)
-        val context = JSONObject(original.toString())
+        val canonical = JSONObject(original.toString())
+        val context = CoachingFocusView.build(canonical)
+        context.put("coaching_brief", CoachingDecisionBrief.build(context))
         val date = context.getString("request_date")
         val omissions = JSONArray()
         fun omission(section: String, count: Int, reason: String) {
             if (count > 0) omissions.put(JSONObject().put("section", section).put("count", count).put("reason", reason))
         }
+        CoachingFocusView.omittedSections(canonical, context).forEach { omission(it, 1, "not_sent_in_question_focused_view_full_source_retained") }
         val telemetry = context.optJSONObject("telemetry")
         if (telemetry?.optString("capture_mode") == "retained_statistics") {
             omissions.put(JSONObject().put("section", "current_night_raw_hr")
@@ -58,8 +61,8 @@ internal object CoachingRequestPackager {
         }
         omission("historical_food_item_details", historicalFoods, "historical_daily_totals_status_and_source_ids_retained")
         omission("duplicate_supplement_copy", duplicateSupplements, "full_events_retained_once_in_supplement_history")
-        val plan = JSONObject().put("routine", context.optString("routine")).put("diet_plan", context.optString("diet_plan"))
-            .put("instructions", context.optString("instructions"))
+        val plan = JSONObject().put("routine", canonical.optString("routine")).put("diet_plan", canonical.optString("diet_plan"))
+            .put("instructions", canonical.optString("instructions"))
         val manifest = manifest(context).put("omissions", omissions).put("budget_bytes", budget)
             .put("target_bytes", target).put("wire_policy", CoachingWireContext.VERSION)
             .put("budget_status", "fits")
@@ -97,7 +100,9 @@ internal object CoachingRequestPackager {
         // Reporting failure must never replace the real preparation outcome.
         runCatching { onSize(size) }
         if (size.blocked) throw CoachingPayloadTooLarge(JSONObject(manifest.toString()), size)
-        val retained = CoachingSnapshot.retained(context)
+        val retained = CoachingSnapshot.retained(if (context.optString("wire_context_scope") == CoachingFocusView.SCOPE)
+            JSONObject(canonical.toString()).put("request_manifest", manifest).put("wire_context_scope", CoachingFocusView.SCOPE)
+                .put("wire_context_is_view", false).put("coaching_brief", context.getJSONObject("coaching_brief")) else context)
         retained.getJSONObject("request_manifest").put("model_request_sha256", sha256(request.toString().toByteArray(Charsets.UTF_8)))
             .put("snapshot_kind", "retained_facts_and_manifest_hr_samples_not_archived")
         return CoachingRequestPackage(request, retained, size)

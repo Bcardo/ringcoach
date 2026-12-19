@@ -56,6 +56,7 @@ internal data class CoachingContext(
     val nutritionDays: List<NutritionDay> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
+        .put("coaching_style", CoachingFocusView.STYLE)
         .put("request_date", date.toString())
         .put("history_start", date.minusDays(6).toString())
         .put("routine", settings.routine)

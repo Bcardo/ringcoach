@@ -22,7 +22,7 @@ class ExerciseFollowupsTest {
         val fields = request.getJSONObject("response_format").getJSONObject("json_schema").getJSONObject("schema").getJSONObject("properties")
         assertEquals("e1", fields.getJSONObject("exercise_notes").getJSONObject("items").getJSONObject("properties")
             .getJSONObject("exercise_ref").getJSONArray("enum").getString(0))
-        assertEquals(2000, request.getInt("max_tokens"))
+        assertEquals(COACH_MAX_TOKENS, request.getInt("max_tokens"))
         assertFalse(QwenClient.request(JSONObject().put("request_date", "2026-06-12"), "Synthetic system", false)
             .getJSONObject("response_format").getJSONObject("json_schema").getJSONObject("schema").getJSONObject("properties").has("exercise_notes"))
     }

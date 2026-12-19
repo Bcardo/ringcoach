@@ -6,7 +6,9 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 internal const val QWEN_MODEL = "qwen3.8-flash"
-internal const val COACH_PROMPT_VERSION = "coach-v22-nutrition-scope-and-uncertainty"
+internal const val COACH_PROMPT_VERSION = "coach-v23-explained-coaching"
+internal const val COACH_THINKING_BUDGET = 1024
+internal const val COACH_MAX_TOKENS = 4000
 
 internal data class CoachAdvice(val training: List<String>, val diet: List<String>, val notes: List<String>, val exerciseNotes: List<ExerciseNote> = emptyList()) {
     fun toJson(): JSONObject = JSONObject()
@@ -49,7 +51,7 @@ internal object QwenClient {
     fun request(context: JSONObject, systemPrompt: String, compact: Boolean): JSONObject {
         if (context.optString("context_encoding") == CoachingWireContext.VERSION)
             return buildRequest(context, systemPrompt + "\n" + CoachingWireContext.INSTRUCTIONS)
-        val annotated = ExerciseFollowups.decorate(context)
+        val annotated = ExerciseFollowups.decorate(CoachingFocusView.build(context))
         val plain = buildRequest(annotated, systemPrompt)
         if (!compact) return plain
         val encoded = buildRequest(CoachingWireContext.encode(annotated), systemPrompt + "\n" + CoachingWireContext.INSTRUCTIONS)
@@ -58,11 +60,16 @@ internal object QwenClient {
     }
 
     private fun buildRequest(context: JSONObject, systemPrompt: String): JSONObject {
+        val brief = if (context.optString("context_encoding") == CoachingWireContext.VERSION)
+            context.optJSONObject("coaching_brief") ?: CoachingDecisionBrief.build(context)
+        else CoachingDecisionBrief.build(context)
         val fields = JSONObject()
         for (name in listOf("training", "diet", "notes")) {
+            val count = if (name == "notes") 1 else if (brief.optBoolean(if (name == "training") "training_topic" else "diet_topic")) 2 else 1
             fields.put(name, JSONObject()
-                .put("type", "array").put("items", JSONObject().put("type", "string"))
-                .put("minItems", 1).put("maxItems", 4))
+                .put("type", "array").put("items", JSONObject().put("type", "string")
+                    .put("minLength", if (count == 2) 40 else 15).put("description", "一条独立完整的自然段"))
+                .put("minItems", count).put("maxItems", count))
         }
         val required = JSONArray(listOf("training", "diet", "notes"))
         val baselines = context.optJSONArray("exercise_baselines") ?: JSONArray()
@@ -78,13 +85,14 @@ internal object QwenClient {
         val schema = JSONObject().put("type", "object").put("properties", fields)
             .put("required", required).put("additionalProperties", false)
         val facts = JSONObject(context.toString())
+        facts.put("coaching_brief", brief)
         val instructions = facts.remove("instructions") as? String ?: ""
         facts.remove("progress_submission_id")
         facts.remove("nutrition_turn_ids")
         return JSONObject()
             .put("model", QWEN_MODEL)
-            .put("enable_thinking", false)
-            .put("max_tokens", 2000)
+            .put("enable_thinking", true).put("thinking_budget", COACH_THINKING_BUDGET)
+            .put("max_tokens", COACH_MAX_TOKENS)
             .put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", systemPrompt + "\n\n" + instructions))
                 .put(JSONObject().put("role", "user").put("content", facts.toString())))
@@ -97,6 +105,24 @@ internal object QwenClient {
     }
 
     fun post(request: JSONObject, apiKey: String): String {
+        return postWithCoachingRepair(request, apiKey, ::postRaw)
+    }
+
+    internal fun postWithCoachingRepair(request: JSONObject, apiKey: String, send: (JSONObject, String) -> String): String {
+        val first = send(request, apiKey)
+        if (request.optJSONObject("response_format")?.optJSONObject("json_schema")?.optString("name") != "ringcoach_card") return first
+        val answer = runCatching { responseText(first) }.getOrNull() ?: return first
+        val advice = runCatching { CoachAdvice.decode(answer) }.getOrNull() ?: return first
+        if (!CoachingParagraphs.fragmented(advice)) return first
+        val repair = JSONObject(request.toString())
+        repair.getJSONArray("messages").put(JSONObject().put("role", "assistant").put("content", answer))
+            .put(JSONObject().put("role", "user").put("content",
+                "coach_fragmented_paragraph：上次回复有未完句、独立词语或字段泄漏，尚未保存。请重新输出完整JSON，每条为独立完整自然段，不引用原话或给词语加引号，不把一句话拆成多个元素。先判断，再解释和行动，把本次问题回答完。仍仅以原始事实和保存目标为依据，上次回复不是新事实。"))
+        if (repair.toString().toByteArray(Charsets.UTF_8).size > COACH_REQUEST_BUDGET) return first
+        return send(repair, apiKey)
+    }
+
+    private fun postRaw(request: JSONObject, apiKey: String): String {
         val connection = URL(endpoint(apiKey)).openConnection() as HttpsURLConnection
         try {
             connection.requestMethod = "POST"
@@ -120,7 +146,9 @@ internal object QwenClient {
     }
 
     fun response(content: String): CoachAdvice {
-        return CoachAdvice.decode(responseText(content))
+        return CoachAdvice.decode(responseText(content)).also {
+            require(!CoachingParagraphs.fragmented(it)) { "coach_fragmented_paragraph" }
+        }
     }
 
     fun responseText(content: String): String {
