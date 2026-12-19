@@ -102,4 +102,49 @@ class FoodTotalsRecoveryTest {
         try { DailyFoodState.calculated(pending, blank); fail("Blank common-food refusal accepted") }
         catch (e: NutritionValidationException) { assertEquals("quantified_food_unestimated", e.code) }
     }
+
+    @Test fun partiallyRecognizedPhotoMealGetsOneEnergyEstimateRepairAndRetainsOtherFoods() {
+        val source = "午餐米饭一份，鸡蛋2个，蛋白质18g [照片 image]"
+        val pending = job().copy(additional = source + "\n" + text, turn = job().turn!!.copy(input = source, photoIds = listOf("image")))
+        val incomplete = FoodFact("next:meal", "米饭一份，鸡蛋2个", listOf("next"),
+            MealEstimate("米饭和鸡蛋", MEAL_FIELDS.associateWith { if (it == "protein_grams") 18.0 else null },
+                emptyList(), listOf("缺少品牌和烹饪方法")))
+        val repaired = incomplete.copy(estimate = incomplete.estimate.copy(values = mapOf(
+            "protein_grams" to 18.0, "carbohydrate_grams" to 50.0, "fat_grams" to 12.0, "intake_kcal" to 380.0),
+            assumptions = listOf("合成测试：按普通熟米饭和中等鸡蛋估算"), questions = emptyList()))
+        var calls = 0
+        val result = NutritionExtractor.extract(pending, "Extract", listOf("image" to byteArrayOf(1)), "synthetic-key") { request, _ ->
+            calls++
+            if (calls == 2) assertTrue(request.toString().contains("common_food_energy_unestimated"))
+            wire(state(previous.foodItems + if (calls == 1) incomplete else repaired))
+        }
+        assertEquals(2, calls)
+        assertEquals(previous.foodItems.single(), result.foodItems.first())
+        assertEquals(625.0, result.values.getValue("intake_kcal").value!!, 0.0)
+        assertEquals(18.0, result.foodItems.last().estimate.values.getValue("protein_grams")!!, 0.0)
+    }
+
+    @Test fun repeatedPartialEnergyRefusalStopsAfterOneCorrectionWithoutInventingCalories() {
+        val incomplete = food("next:1", "米饭", 8.0).let {
+            it.copy(estimate = it.estimate.copy(values = it.estimate.values + ("intake_kcal" to null),
+                questions = listOf("合成测试：拒绝估算热量")))
+        }
+        var calls = 0
+        try {
+            NutritionExtractor.extract(job(), "Extract", emptyList(), "synthetic-key") { _, _ ->
+                calls++; wire(state(previous.foodItems + incomplete))
+            }
+            fail("Missing common-food energy accepted")
+        } catch (e: NutritionValidationException) {
+            assertEquals("common_food_energy_unestimated", e.code)
+        }
+        assertEquals(2, calls)
+    }
+
+    @Test fun commonFoodMayRetainAnUnknownIndividualMacroWhenEnergyIsEstimated() {
+        val incomplete = food("next:1", "米饭", null)
+        val result = DailyFoodState.calculated(job(), state(previous.foodItems + incomplete))
+        assertNull(result.values.getValue("protein_grams").value)
+        assertEquals(365.0, result.values.getValue("intake_kcal").value!!, 0.0)
+    }
 }

@@ -149,7 +149,9 @@ internal class IncrementalNutritionStore(private val db: SQLiteDatabase) {
                 WHERE date=? AND source_revision=?""", arrayOf(raw, job.diet, job.additional, job.date.toString(), job.revision))
             val photos = PhotoMealStore(db)
             val alreadyConvertedLegacy = turn.previous != null && turn.previousId == null
+            // Incomplete conversions must retain their image evidence for a later explicit repair.
             val toRelease = photos.list(job.date, job.date).filter {
+                result.values["intake_kcal"]?.value != null && result.unresolved.isEmpty() &&
                 it.consumed && (it.id in turn.photoIds || (alreadyConvertedLegacy && job.source.contains("[照片 ${it.id}]")) ||
                     (turn.previous == null && job.source.contains("[照片 ${it.id}]")))
             }

@@ -121,13 +121,17 @@ internal object DailyFoodState {
         }
     }
 
-    /** Reject a narrow semantic refusal; genuine unknown foods and individual unknown nutrients remain unknown. */
+    /** Quantified common foods need an energy estimate, even when some macros were reported directly. */
     private fun validateQuantifiedFood(food: FoodFact) {
         val text = food.portion + " " + food.estimate.description
         val commonFood = Regex("米饭|生米|熟米|大米|鸡蛋|酸奶|牛奶|三文鱼|带子|扇贝|红虾|虾仁|西兰花|蛋白粉|rice|egg|milk|yogurt|salmon|scallop|shrimp", RegexOption.IGNORE_CASE)
         val amount = Regex("[0-9]+(?:\\.[0-9]+)?\\s*(?:kg|g|克|千克|公斤|只|个|枚|ml|毫升)", RegexOption.IGNORE_CASE)
-        if (commonFood.containsMatchIn(text) && amount.containsMatchIn(text) && MEAL_FIELDS.all { food.estimate.values[it] == null })
-            throw NutritionValidationException("quantified_food_unestimated")
+        if (commonFood.containsMatchIn(text) && amount.containsMatchIn(text)) {
+            if (MEAL_FIELDS.all { food.estimate.values[it] == null })
+                throw NutritionValidationException("quantified_food_unestimated")
+            if (food.estimate.values["intake_kcal"] == null)
+                throw NutritionValidationException("common_food_energy_unestimated")
+        }
     }
 
     /** Calculate arithmetic only after all food/source/supplement links have passed validation. */

@@ -101,6 +101,22 @@ class IncrementalNutritionStoreTest {
         assertTrue(store.applyNutritionExtraction(job, result(job, listOf(food("meal:1")))))
     }
 
+    @Test fun unresolvedEnergyRetainsPhotoEvidenceAcrossReopen() = isolated { store ->
+        val photo = PhotoMealStore(store.writableDatabase).create(date, byteArrayOf(1, 2, 3))
+        store.appendProgress("meal", date, "尚未识别的食物", listOf(photo), true)
+        val job = store.nextPendingNutrition()!!
+        val unknown = food("meal:1").let { it.copy(estimate = it.estimate.copy(
+            values = MEAL_FIELDS.associateWith { null }, questions = listOf("食物无法识别"))) }
+        val result = NutritionExtraction(NUTRITION_FIELDS.associateWith { NutritionValue(null, "missing", "") },
+            "partial_day", "", listOf("食物无法识别"), foodItems = listOf(unknown))
+        assertTrue(store.applyNutritionExtraction(job, result))
+        store.close()
+        JournalStore(context, store.databaseName).use { reopened ->
+            assertEquals(3, PhotoMealStore(reopened.readableDatabase).image(photo)!!.size)
+            assertNull(IncrementalNutritionStore(reopened.readableDatabase).confirmed(date)!!.values.getValue("intake_kcal").value)
+        }
+    }
+
     @Test fun stalePreviousStateCannotReplaceConfirmedFactsOrReleaseImages() = isolated { store ->
         store.appendProgress("one", date, "第一餐", emptyList(), true)
         val first = store.nextPendingNutrition()!!
